@@ -1,0 +1,149 @@
+import { AddIcon } from "@sanity/icons";
+import { Box, Button, Card, Flex, Inline, Spinner, Stack, Text } from "@sanity/ui";
+import { Suspense, useState, useTransition } from "react";
+import { useFateClient } from "react-fate";
+import { AuthorList, PostList } from "./DocumentList.tsx";
+import { AuthorEditor, PostEditor } from "./editors.tsx";
+import { PostRowView } from "./views.ts";
+
+type DocumentType = "author" | "post";
+
+/**
+ * Master/detail layout in the spirit of `sanity/structure`: a type switcher,
+ * a live document list with auto load-more, and a detail pane that edits the
+ * selected document with optimistic updates.
+ */
+export function MasterDetail() {
+  const [documentType, setDocumentType] = useState<DocumentType>("post");
+  const [selection, setSelection] = useState<Record<DocumentType, string | null>>({
+    author: null,
+    post: null,
+  });
+
+  const selectedId = selection[documentType];
+  const select = (id: string | null) =>
+    setSelection((previous) => ({ ...previous, [documentType]: id }));
+
+  return (
+    <Flex height="fill">
+      <Card borderRight display="flex" style={{ minWidth: 320, width: 360 }}>
+        <Flex direction="column" flex={1} height="fill">
+          <Card borderBottom padding={3}>
+            <Flex align="center" justify="space-between">
+              <Inline space={1}>
+                <Button
+                  mode={documentType === "post" ? "default" : "bleed"}
+                  onClick={() => setDocumentType("post")}
+                  text="Posts"
+                />
+                <Button
+                  mode={documentType === "author" ? "default" : "bleed"}
+                  onClick={() => setDocumentType("author")}
+                  text="Authors"
+                />
+              </Inline>
+              <CreateDocumentButton documentType={documentType} onCreated={select} />
+            </Flex>
+          </Card>
+          <Box flex={1} overflow="auto">
+            <Suspense fallback={<PaneSpinner />}>
+              {documentType === "post" ? (
+                <PostList onSelect={select} selectedId={selectedId} />
+              ) : (
+                <AuthorList onSelect={select} selectedId={selectedId} />
+              )}
+            </Suspense>
+          </Box>
+        </Flex>
+      </Card>
+      <Box flex={1} overflow="auto">
+        {selectedId ? (
+          <Suspense fallback={<PaneSpinner />} key={`${documentType}:${selectedId}`}>
+            {documentType === "post" ? (
+              <PostEditor id={selectedId} onDeleted={() => select(null)} />
+            ) : (
+              <AuthorEditor id={selectedId} onDeleted={() => select(null)} />
+            )}
+          </Suspense>
+        ) : (
+          <EmptyState documentType={documentType} />
+        )}
+      </Box>
+    </Flex>
+  );
+}
+
+/**
+ * Creates a document with a client-generated `_id` and an optimistic record
+ * inserted at the top of the list (`insert: 'before'` for newest-first
+ * ordering), then selects it once the mutation resolves.
+ */
+function CreateDocumentButton({
+  documentType,
+  onCreated,
+}: {
+  documentType: DocumentType;
+  onCreated: (id: string) => void;
+}) {
+  const fate = useFateClient();
+  const [isPending, startTransition] = useTransition();
+
+  const create = () => {
+    const _id = crypto.randomUUID();
+    const _createdAt = new Date().toISOString();
+
+    startTransition(async () => {
+      const result =
+        documentType === "post"
+          ? await fate.mutations.post.create({
+              input: { _id, publishedAt: _createdAt, title: "Untitled post" },
+              insert: "before",
+              optimistic: { _createdAt, _id, publishedAt: _createdAt, title: "Untitled post" },
+              view: PostRowView,
+            })
+          : await fate.mutations.author.create({
+              input: { _id, name: "New author" },
+              insert: "before",
+              optimistic: { _createdAt, _id, name: "New author" },
+            });
+
+      if (!result.error) {
+        onCreated(_id);
+      }
+    });
+  };
+
+  return (
+    <Button
+      disabled={isPending}
+      icon={AddIcon}
+      mode="ghost"
+      onClick={create}
+      text="New"
+      tone="primary"
+    />
+  );
+}
+
+function PaneSpinner() {
+  return (
+    <Flex align="center" justify="center" padding={5}>
+      <Spinner muted />
+    </Flex>
+  );
+}
+
+function EmptyState({ documentType }: { documentType: DocumentType }) {
+  return (
+    <Flex align="center" height="fill" justify="center" padding={5}>
+      <Stack space={3} style={{ textAlign: "center" }}>
+        <Text muted size={1}>
+          Select a {documentType} from the list to edit it,
+        </Text>
+        <Text muted size={1}>
+          or create a new one. Everything on this screen is live.
+        </Text>
+      </Stack>
+    </Flex>
+  );
+}

@@ -13,7 +13,8 @@
   "rules": {
     "no-underscore-dangle": "off",
     "consistent-function-scoping": "off",
-    "import/no-cycle": "error"
+    "import/no-cycle": "error",
+    "react/react-in-jsx-scope": "off"
   },
   "env": {
     "browser": true,

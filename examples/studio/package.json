@@ -1,0 +1,33 @@
+{
+  "name": "fate-example-studio",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "sanity build -y",
+    "clear": "sanity migration run clear --no-dry-run",
+    "dev": "sanity dev",
+    "multiplayer": "sanity migration run multiplayer --no-dry-run",
+    "seed": "sanity migration run seed --no-dry-run",
+    "typegen": "sanity schema extract --enforce-required-fields && sanity typegen generate"
+  },
+  "dependencies": {
+    "@nkzw/fate": "catalog:",
+    "@sanity-labs/fate": "workspace:*",
+    "@sanity/client": "catalog:",
+    "@sanity/icons": "catalog:",
+    "@sanity/ui": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-fate": "catalog:",
+    "sanity": "catalog:",
+    "styled-components": "catalog:"
+  },
+  "devDependencies": {
+    "@sanity/tsconfig": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "typescript": "catalog:"
+  }
+}
