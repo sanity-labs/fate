@@ -1,2 +1,3 @@
 # fate
+
 GROQ + fate.technology = ❤?

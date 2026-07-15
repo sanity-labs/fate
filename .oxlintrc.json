@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "react", "oxc", "import", "promise"],
+  "ignorePatterns": ["**/dist/*", "**/.sanity/*", "**/sanity.types.ts", "**/schema.json"],
+  "options": {
+    "reportUnusedDisableDirectives": "error"
+  },
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "rules": {
+    "no-underscore-dangle": "off",
+    "consistent-function-scoping": "off",
+    "import/no-cycle": "error"
+  },
+  "env": {
+    "browser": true,
+    "es2024": true
+  }
+}
