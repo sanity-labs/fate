@@ -6,6 +6,6 @@ const dataset = process.env["SANITY_STUDIO_DATASET"] || "fate";
 
 export default defineCliConfig({
   api: { dataset, projectId },
-  autoUpdates: false,
+  deployment: { autoUpdates: false },
   typegen: { formatGeneratedCode: false },
 });

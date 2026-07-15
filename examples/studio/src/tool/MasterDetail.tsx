@@ -1,4 +1,4 @@
-import { AddIcon } from "@sanity/icons";
+import { AddIcon } from "@sanity/icons/Add";
 import { Box, Button, Card, Flex, Inline, Spinner, Stack, Text } from "@sanity/ui";
 import { Suspense, useState, useTransition } from "react";
 import { useFateClient } from "react-fate";

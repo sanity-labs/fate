@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "sanity build -y",
-    "clear": "sanity migration run clear --no-dry-run",
+    "clear": "sanity migration run clear --no-dry-run --no-confirm",
     "dev": "sanity dev",
-    "multiplayer": "sanity migration run multiplayer --no-dry-run",
-    "seed": "sanity migration run seed --no-dry-run",
+    "multiplayer": "sanity migration run multiplayer --no-dry-run --no-confirm",
+    "seed": "sanity migration run seed --no-dry-run --no-confirm",
     "typegen": "sanity schema extract --enforce-required-fields && sanity typegen generate"
   },
   "dependencies": {
