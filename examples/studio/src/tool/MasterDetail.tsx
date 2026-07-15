@@ -25,9 +25,9 @@ export function MasterDetail() {
     setSelection((previous) => ({ ...previous, [documentType]: id }));
 
   return (
-    <Flex height="fill">
-      <Card borderRight display="flex" style={{ minWidth: 320, width: 360 }}>
-        <Flex direction="column" flex={1} height="fill">
+    <Flex height="fill" overflow="hidden">
+      <Card borderRight display="flex" overflow="hidden" style={{ minWidth: 320, width: 360 }}>
+        <Flex direction="column" flex={1} height="fill" style={{ minHeight: 0 }}>
           <Card borderBottom padding={3}>
             <Flex align="center" justify="space-between">
               <Inline space={1}>
@@ -45,7 +45,9 @@ export function MasterDetail() {
               <CreateDocumentButton documentType={documentType} onCreated={select} />
             </Flex>
           </Card>
-          <Box flex={1} overflow="auto">
+          {/* `minHeight: 0` lets this flex child shrink below its content so it
+              becomes the scroll container for the list. */}
+          <Box flex={1} overflow="auto" style={{ minHeight: 0 }}>
             <Suspense fallback={<PaneSpinner />}>
               {documentType === "post" ? (
                 <PostList onSelect={select} selectedId={selectedId} />
@@ -56,7 +58,7 @@ export function MasterDetail() {
           </Box>
         </Flex>
       </Card>
-      <Box flex={1} overflow="auto">
+      <Box flex={1} overflow="auto" style={{ minWidth: 0 }}>
         {selectedId ? (
           <Suspense fallback={<PaneSpinner />} key={`${documentType}:${selectedId}`}>
             {documentType === "post" ? (

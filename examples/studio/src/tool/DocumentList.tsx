@@ -1,5 +1,5 @@
 import { Box, Card, Flex, Spinner, Stack, Text } from "@sanity/ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useLiveListView, useLiveView, useRequest, type ViewRef } from "react-fate";
 import { AuthorConnectionView, AuthorRowView, PostConnectionView, PostRowView } from "./views.ts";
 
@@ -7,6 +7,41 @@ type ListProps = {
   onSelect: (id: string) => void;
   selectedId: string | null;
 };
+
+/**
+ * Arrow-key navigation between rows: focusing the next row selects it and the
+ * browser scrolls it into view, which in turn drives the auto load-more
+ * sentinel at the bottom of the list.
+ */
+function navigateRows(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+    return;
+  }
+
+  const current = (event.target as HTMLElement).closest("button[data-list-index]");
+  if (!current) {
+    return;
+  }
+
+  const index = Number(current.getAttribute("data-list-index"));
+  const nextIndex = index + (event.key === "ArrowDown" ? 1 : -1);
+  const next = event.currentTarget.querySelector<HTMLButtonElement>(
+    `button[data-list-index="${nextIndex}"]`,
+  );
+  if (next) {
+    event.preventDefault();
+    next.focus();
+    next.click();
+  }
+}
+
+function ListStack({ children }: { children: ReactNode }) {
+  return (
+    <Stack onKeyDown={navigateRows} padding={2} space={1}>
+      {children}
+    </Stack>
+  );
+}
 
 /**
  * Live document lists: `useRequest` + `useLiveListView` keep membership in
@@ -19,12 +54,18 @@ export function PostList({ onSelect, selectedId }: ListProps) {
   const [items, loadNext] = useLiveListView(PostConnectionView, posts);
 
   return (
-    <Stack padding={2} space={1}>
-      {items?.map(({ node }) => (
-        <PostRow key={node.id} onSelect={onSelect} postRef={node} selectedId={selectedId} />
+    <ListStack>
+      {items?.map(({ node }, index) => (
+        <PostRow
+          index={index}
+          key={node.id}
+          onSelect={onSelect}
+          postRef={node}
+          selectedId={selectedId}
+        />
       ))}
       <LoadMoreSentinel count={items?.length ?? 0} loadNext={loadNext} />
-    </Stack>
+    </ListStack>
   );
 }
 
@@ -33,20 +74,28 @@ export function AuthorList({ onSelect, selectedId }: ListProps) {
   const [items, loadNext] = useLiveListView(AuthorConnectionView, authors);
 
   return (
-    <Stack padding={2} space={1}>
-      {items?.map(({ node }) => (
-        <AuthorRow key={node.id} authorRef={node} onSelect={onSelect} selectedId={selectedId} />
+    <ListStack>
+      {items?.map(({ node }, index) => (
+        <AuthorRow
+          authorRef={node}
+          index={index}
+          key={node.id}
+          onSelect={onSelect}
+          selectedId={selectedId}
+        />
       ))}
       <LoadMoreSentinel count={items?.length ?? 0} loadNext={loadNext} />
-    </Stack>
+    </ListStack>
   );
 }
 
 function PostRow({
+  index,
   onSelect,
   postRef,
   selectedId,
 }: {
+  index: number;
   onSelect: (id: string) => void;
   postRef: ViewRef<"post">;
   selectedId: string | null;
@@ -59,6 +108,7 @@ function PostRow({
   return (
     <Card
       as="button"
+      data-list-index={index}
       onClick={() => onSelect(post._id)}
       padding={3}
       radius={2}
@@ -78,10 +128,12 @@ function PostRow({
 
 function AuthorRow({
   authorRef,
+  index,
   onSelect,
   selectedId,
 }: {
   authorRef: ViewRef<"author">;
+  index: number;
   onSelect: (id: string) => void;
   selectedId: string | null;
 }) {
@@ -91,6 +143,7 @@ function AuthorRow({
   return (
     <Card
       as="button"
+      data-list-index={index}
       onClick={() => onSelect(author._id)}
       padding={3}
       radius={2}
@@ -106,6 +159,22 @@ function AuthorRow({
       </Stack>
     </Card>
   );
+}
+
+/**
+ * Finds the scrollable ancestor pane so the IntersectionObserver measures
+ * against the pane (which clips the sentinel), not the viewport.
+ */
+function getScrollParent(element: HTMLElement): HTMLElement | null {
+  let node = element.parentElement;
+  while (node) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
 }
 
 /**
@@ -135,7 +204,7 @@ function LoadMoreSentinel({
           void loadNext();
         }
       },
-      { rootMargin: "300px" },
+      { root: getScrollParent(element), rootMargin: "300px" },
     );
 
     observer.observe(element);
@@ -154,9 +223,14 @@ function LoadMoreSentinel({
 
   return (
     <div ref={sentinelRef}>
-      <Flex justify="center" padding={3}>
-        <Spinner muted />
-      </Flex>
+      <Card as="button" onClick={() => void loadNext()} padding={3} radius={2} tone="transparent">
+        <Flex align="center" gap={3} justify="center">
+          <Spinner muted />
+          <Text muted size={1}>
+            Loading more…
+          </Text>
+        </Flex>
+      </Card>
     </div>
   );
 }
