@@ -1,6 +1,6 @@
 import { AddIcon } from "@sanity/icons/Add";
 import { Box, Button, Card, Flex, Inline, Spinner, Stack, Text } from "@sanity/ui";
-import { Suspense, useState, useTransition } from "react";
+import { startTransition, Suspense, useActionState, useState } from "react";
 import { useFateClient } from "react-fate";
 import { AuthorList, PostList } from "./DocumentList.tsx";
 import { AuthorEditor, PostEditor } from "./editors.tsx";
@@ -78,7 +78,8 @@ export function MasterDetail() {
 /**
  * Creates a document with a client-generated `_id` and an optimistic record
  * inserted at the top of the list (`insert: 'before'` for newest-first
- * ordering), then selects it once the mutation resolves.
+ * ordering), then selects it once the mutation resolves — the same
+ * `useActionState` + `fate.mutations` pattern as fate's `CreatePost` example.
  */
 function CreateDocumentButton({
   documentType,
@@ -88,39 +89,38 @@ function CreateDocumentButton({
   onCreated: (id: string) => void;
 }) {
   const fate = useFateClient();
-  const [isPending, startTransition] = useTransition();
 
-  const create = () => {
+  const [, create, isPending] = useActionState(async () => {
     const _id = crypto.randomUUID();
     const _createdAt = new Date().toISOString();
 
-    startTransition(async () => {
-      const result =
-        documentType === "post"
-          ? await fate.mutations.post.create({
-              input: { _id, publishedAt: _createdAt, title: "Untitled post" },
-              insert: "before",
-              optimistic: { _createdAt, _id, publishedAt: _createdAt, title: "Untitled post" },
-              view: PostRowView,
-            })
-          : await fate.mutations.author.create({
-              input: { _id, name: "New author" },
-              insert: "before",
-              optimistic: { _createdAt, _id, name: "New author" },
-            });
+    const result =
+      documentType === "post"
+        ? await fate.mutations.post.create({
+            input: { _id, publishedAt: _createdAt, title: "Untitled post" },
+            insert: "before",
+            optimistic: { _createdAt, _id, publishedAt: _createdAt, title: "Untitled post" },
+            view: PostRowView,
+          })
+        : await fate.mutations.author.create({
+            input: { _id, name: "New author" },
+            insert: "before",
+            optimistic: { _createdAt, _id, name: "New author" },
+          });
 
-      if (!result.error) {
-        onCreated(_id);
-      }
-    });
-  };
+    if (!result.error) {
+      onCreated(_id);
+    }
+
+    return result;
+  }, null);
 
   return (
     <Button
       disabled={isPending}
       icon={AddIcon}
       mode="ghost"
-      onClick={create}
+      onClick={() => startTransition(create)}
       text="New"
       tone="primary"
     />

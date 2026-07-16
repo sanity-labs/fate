@@ -109,8 +109,13 @@ describe("fetchList", () => {
       __cursor1: "p2",
       __type: "post",
     });
-    expect(pagination.hasNext).toBe(false);
-    expect(pagination.hasPrevious).toBe(true);
+    // Cursor pages only report their advancing edge: fate merges the response
+    // into the root-list window, and a `hasPrevious` claim here would poison
+    // the window's "contains the list start" coverage.
+    expect(pagination).toEqual({
+      hasNext: false,
+      nextCursor: encodeCursor(["2026-01-01T00:00:00Z", "p1"]),
+    });
   });
 
   test("paginates backward by inverting the ordering and restoring display order", async () => {
@@ -133,8 +138,10 @@ describe("fetchList", () => {
       "*[_type == $__type && ((_createdAt > $__cursor0) || (_createdAt == $__cursor0 && _id < $__cursor1))] | order(_createdAt asc, _id desc) [0...3]",
     );
     expect(items.map(({ node }) => (node as AnyRecord)["_id"])).toEqual(["p3", "p2"]);
-    expect(pagination.hasNext).toBe(true);
-    expect(pagination.hasPrevious).toBe(true);
+    expect(pagination).toEqual({
+      hasPrevious: true,
+      previousCursor: encodeCursor(["2026-01-03T00:00:00Z", "p3"]),
+    });
   });
 
   test("forwards non-pagination args as GROQ params and rejects reserved names", async () => {

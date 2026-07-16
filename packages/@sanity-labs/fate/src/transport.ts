@@ -201,12 +201,25 @@ export function createSanityTransport<
         node: record as unknown,
       }));
 
-      const pagination: Pagination = {
-        hasNext: backward ? before != null : hasExtraRecord,
-        hasPrevious: backward ? hasExtraRecord : after != null,
-        nextCursor: items.at(-1)?.cursor,
-        previousCursor: items[0]?.cursor,
-      };
+      // Cursor pages only report their own edge. fate merges each response's
+      // pagination into the shared root-list window (`mergeListState` lets the
+      // newest response win), so if an `after` page also claimed
+      // `hasPrevious: true`, the merged window would look like its start was
+      // never loaded and `hasConnectionPageCoverage` would fail — putting
+      // every `useRequest` for the list into a refetch/suspend loop. Omitted
+      // fields fall back to the window's existing values during the merge.
+      const pagination = (
+        cursor == null
+          ? {
+              hasNext: backward ? false : hasExtraRecord,
+              hasPrevious: backward ? hasExtraRecord : false,
+              nextCursor: items.at(-1)?.cursor,
+              previousCursor: items[0]?.cursor,
+            }
+          : backward
+            ? { hasPrevious: hasExtraRecord, previousCursor: items[0]?.cursor }
+            : { hasNext: hasExtraRecord, nextCursor: items.at(-1)?.cursor }
+      ) as Pagination;
 
       return { items, pagination };
     },

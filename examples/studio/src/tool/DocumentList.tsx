@@ -60,7 +60,7 @@ export function PostList({ onSelect, selectedId }: ListProps) {
           index={index}
           key={node.id}
           onSelect={onSelect}
-          postRef={node}
+          post={node}
           selectedId={selectedId}
         />
       ))}
@@ -77,7 +77,7 @@ export function AuthorList({ onSelect, selectedId }: ListProps) {
     <ListStack>
       {items?.map(({ node }, index) => (
         <AuthorRow
-          authorRef={node}
+          author={node}
           index={index}
           key={node.id}
           onSelect={onSelect}
@@ -92,12 +92,12 @@ export function AuthorList({ onSelect, selectedId }: ListProps) {
 function PostRow({
   index,
   onSelect,
-  postRef,
+  post: postRef,
   selectedId,
 }: {
   index: number;
   onSelect: (id: string) => void;
-  postRef: ViewRef<"post">;
+  post: ViewRef<"post">;
   selectedId: string | null;
 }) {
   // Every visible row is live: remote edits stream in through the shared
@@ -127,12 +127,12 @@ function PostRow({
 }
 
 function AuthorRow({
-  authorRef,
+  author: authorRef,
   index,
   onSelect,
   selectedId,
 }: {
-  authorRef: ViewRef<"author">;
+  author: ViewRef<"author">;
   index: number;
   onSelect: (id: string) => void;
   selectedId: string | null;

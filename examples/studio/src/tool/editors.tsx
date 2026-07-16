@@ -11,14 +11,7 @@ import {
   TextArea,
   TextInput,
 } from "@sanity/ui";
-import {
-  startTransition,
-  useActionState,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { startTransition, useActionState, useState, type ReactNode } from "react";
 import {
   useFateClient,
   useListView,
@@ -27,53 +20,13 @@ import {
   useView,
   type ViewRef,
 } from "react-fate";
+import type { PostAttributes } from "../fate/mapping.ts";
 import {
   AuthorEditView,
   AuthorPickerConnectionView,
   AuthorPickerView,
   PostEditView,
 } from "./views.ts";
-
-const COMMIT_DEBOUNCE_MS = 400;
-
-/**
- * Debounced draft state for one field: the input shows the local draft while
- * typing, commits through an optimistic fate action after the debounce, and
- * hands back to the (optimistically updated) live value once the cache
- * reflects the draft.
- */
-function useDraftField(
-  liveValue: string,
-  commit: (value: string) => void,
-): [string, (value: string) => void] {
-  const [draft, setDraft] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (draft !== null && draft === liveValue) {
-      setDraft(null);
-    }
-  }, [draft, liveValue]);
-
-  useEffect(
-    () => () => {
-      if (timer.current) {
-        clearTimeout(timer.current);
-      }
-    },
-    [],
-  );
-
-  const onChange = (value: string) => {
-    setDraft(value);
-    if (timer.current) {
-      clearTimeout(timer.current);
-    }
-    timer.current = setTimeout(() => commit(value), COMMIT_DEBOUNCE_MS);
-  };
-
-  return [draft ?? liveValue, onChange];
-}
 
 function Field({ children, title }: { children: ReactNode; title: string }) {
   return (
@@ -91,6 +44,7 @@ function EditorShell({
   error,
   meta,
   onDelete,
+  onSubmit,
   pending,
   title,
 }: {
@@ -98,85 +52,110 @@ function EditorShell({
   error: Error | undefined;
   meta: string;
   onDelete: () => void;
+  onSubmit: () => void;
   pending: boolean;
   title: string;
 }) {
   return (
     <Box padding={4}>
-      <Stack space={4}>
-        <Flex align="center" justify="space-between">
-          <Stack space={2}>
-            <Text size={2} weight="semibold">
-              {title}
-            </Text>
-            <Text muted size={1}>
-              {meta}
-            </Text>
-          </Stack>
-          <Flex align="center" gap={2}>
-            <Badge tone={pending ? "caution" : "positive"}>{pending ? "Saving…" : "Live"}</Badge>
+      <form action={onSubmit}>
+        <Stack space={4}>
+          <Flex align="center" justify="space-between">
+            <Stack space={2}>
+              <Text size={2} weight="semibold">
+                {title}
+              </Text>
+              <Text muted size={1}>
+                {meta}
+              </Text>
+            </Stack>
+            <Flex align="center" gap={2}>
+              <Badge tone="positive">Live</Badge>
+              <Button
+                icon={TrashIcon}
+                mode="ghost"
+                onClick={onDelete}
+                text="Delete"
+                tone="critical"
+              />
+            </Flex>
+          </Flex>
+          {error ? (
+            <Card padding={3} radius={2} tone="critical">
+              <Text size={1}>{error.message}</Text>
+            </Card>
+          ) : null}
+          {children}
+          <Flex justify="flex-end">
             <Button
-              icon={TrashIcon}
-              mode="ghost"
-              onClick={onDelete}
-              text="Delete"
-              tone="critical"
+              disabled={pending}
+              text={pending ? "Saving…" : "Save"}
+              tone="primary"
+              type="submit"
             />
           </Flex>
-        </Flex>
-        {error ? (
-          <Card padding={3} radius={2} tone="critical">
-            <Text size={1}>{error.message}</Text>
-          </Card>
-        ) : null}
-        {children}
-      </Stack>
+        </Stack>
+      </form>
     </Box>
   );
 }
 
 /**
- * Edits a post through fate actions with optimistic updates: every debounced
- * field commit patches the published document directly (`liveEdit`
- * semantics) and rolls back automatically if the mutation fails.
+ * Edits a post through fate actions, the way fate intends with Async React:
+ * plain controlled inputs, a form `action` wired to `useActionState`, and an
+ * `optimistic` payload so the save is reflected everywhere instantly (list
+ * rows included) with automatic rollback on failure.
+ *
+ * Documents use `liveEdit` semantics: saves patch the published document
+ * directly. Only fields the user actually changed (relative to what they saw
+ * when the editor opened) are included in the `set` patch.
  */
 export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => void }) {
   const fate = useFateClient();
   const { post: postRef } = useRequest({ post: { id, view: PostEditView } });
   const post = useLiveView(PostEditView, postRef);
 
-  const [updateState, update, updatePending] = useActionState(fate.actions.post.update, null);
+  // The editor remounts per document (keyed by id upstream), so lazy
+  // `useState` initializers capture the values the user started editing from.
+  const [initial] = useState(() => ({
+    body: post.body ?? "",
+    slug: post.slug?.current ?? "",
+    title: post.title ?? "",
+  }));
+  const [title, setTitle] = useState(initial.title);
+  const [slug, setSlug] = useState(initial.slug);
+  const [body, setBody] = useState(initial.body);
+
+  const [saveState, save, isSaving] = useActionState(async () => {
+    const set: Partial<PostAttributes> = {};
+    const optimistic: { _id: string; body?: string; slug?: { current: string }; title?: string } = {
+      _id: id,
+    };
+    if (title !== initial.title) {
+      set.title = title;
+      optimistic.title = title;
+    }
+    if (slug !== initial.slug) {
+      set.slug = { _type: "slug", current: slug };
+      optimistic.slug = { current: slug };
+    }
+    if (body !== initial.body) {
+      set.body = body;
+      optimistic.body = body;
+    }
+
+    if (Object.keys(set).length === 0) {
+      return null;
+    }
+
+    return await fate.mutations.post.update({
+      input: { _id: id, set },
+      optimistic,
+    });
+  }, null);
+
+  const [, updateAuthor] = useActionState(fate.actions.post.update, null);
   const [, deletePost] = useActionState(fate.actions.post.delete, null);
-
-  const commitTitle = (title: string) =>
-    startTransition(() => {
-      void update({ input: { _id: id, set: { title } }, optimistic: { _id: id, title } });
-    });
-  const commitSlug = (current: string) =>
-    startTransition(() => {
-      void update({
-        input: { _id: id, set: { slug: { _type: "slug", current } } },
-        optimistic: { _id: id, slug: { current } },
-      });
-    });
-  const commitBody = (body: string) =>
-    startTransition(() => {
-      void update({ input: { _id: id, set: { body } }, optimistic: { _id: id, body } });
-    });
-  const commitAuthor = (authorId: string | null) =>
-    startTransition(() => {
-      void update({
-        input: {
-          _id: id,
-          set: { author: authorId ? { _ref: authorId, _type: "reference" } : null },
-        },
-        optimistic: { _id: id, author: authorId ? { _id: authorId } : null },
-      });
-    });
-
-  const [title, onTitleChange] = useDraftField(post.title ?? "", commitTitle);
-  const [slug, onSlugChange] = useDraftField(post.slug?.current ?? "", commitSlug);
-  const [body, onBodyChange] = useDraftField(post.body ?? "", commitBody);
 
   const remove = () => {
     onDeleted();
@@ -187,30 +166,42 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
 
   return (
     <EditorShell
-      error={updateState?.error}
+      error={saveState?.error}
       meta={`${post._id} · updated ${formatDateTime(post._updatedAt)}`}
       onDelete={remove}
-      pending={updatePending}
+      onSubmit={save}
+      pending={isSaving}
       title={post.title || "Untitled"}
     >
       <Field title="Title">
-        <TextInput onChange={(event) => onTitleChange(event.currentTarget.value)} value={title} />
+        <TextInput onChange={(event) => setTitle(event.currentTarget.value)} value={title} />
       </Field>
       <Field title="Slug">
-        <TextInput onChange={(event) => onSlugChange(event.currentTarget.value)} value={slug} />
+        <TextInput onChange={(event) => setSlug(event.currentTarget.value)} value={slug} />
       </Field>
       <Field title="Author">
-        <AuthorPicker onChange={commitAuthor} value={post.author?._id ?? ""} />
+        <AuthorPicker
+          onChange={(authorId) =>
+            // Discrete widget: commit immediately through a fate action with
+            // an optimistic reference swap, like the docs' Like button.
+            startTransition(() => {
+              void updateAuthor({
+                input: {
+                  _id: id,
+                  set: { author: authorId ? { _ref: authorId, _type: "reference" } : null },
+                },
+                optimistic: { _id: id, author: authorId ? { _id: authorId } : null },
+              });
+            })
+          }
+          value={post.author?._id ?? ""}
+        />
       </Field>
       <Field title="Published at">
         <TextInput readOnly value={formatDateTime(post.publishedAt)} />
       </Field>
       <Field title="Body">
-        <TextArea
-          onChange={(event) => onBodyChange(event.currentTarget.value)}
-          rows={10}
-          value={body}
-        />
+        <TextArea onChange={(event) => setBody(event.currentTarget.value)} rows={10} value={body} />
       </Field>
     </EditorShell>
   );
@@ -221,20 +212,30 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
   const { author: authorRef } = useRequest({ author: { id, view: AuthorEditView } });
   const author = useLiveView(AuthorEditView, authorRef);
 
-  const [updateState, update, updatePending] = useActionState(fate.actions.author.update, null);
+  const [initial] = useState(() => ({ bio: author.bio ?? "", name: author.name ?? "" }));
+  const [name, setName] = useState(initial.name);
+  const [bio, setBio] = useState(initial.bio);
+
+  const [saveState, save, isSaving] = useActionState(async () => {
+    const set: { bio?: string; name?: string } = {};
+    if (name !== initial.name) {
+      set.name = name;
+    }
+    if (bio !== initial.bio) {
+      set.bio = bio;
+    }
+
+    if (Object.keys(set).length === 0) {
+      return null;
+    }
+
+    return await fate.mutations.author.update({
+      input: { _id: id, set },
+      optimistic: { _id: id, ...set },
+    });
+  }, null);
+
   const [, deleteAuthor] = useActionState(fate.actions.author.delete, null);
-
-  const commitName = (name: string) =>
-    startTransition(() => {
-      void update({ input: { _id: id, set: { name } }, optimistic: { _id: id, name } });
-    });
-  const commitBio = (bio: string) =>
-    startTransition(() => {
-      void update({ input: { _id: id, set: { bio } }, optimistic: { _id: id, bio } });
-    });
-
-  const [name, onNameChange] = useDraftField(author.name ?? "", commitName);
-  const [bio, onBioChange] = useDraftField(author.bio ?? "", commitBio);
 
   const remove = () => {
     onDeleted();
@@ -245,29 +246,27 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
 
   return (
     <EditorShell
-      error={updateState?.error}
+      error={saveState?.error}
       meta={`${author._id} · updated ${formatDateTime(author._updatedAt)}`}
       onDelete={remove}
-      pending={updatePending}
+      onSubmit={save}
+      pending={isSaving}
       title={author.name || "Unnamed"}
     >
       <Field title="Name">
-        <TextInput onChange={(event) => onNameChange(event.currentTarget.value)} value={name} />
+        <TextInput onChange={(event) => setName(event.currentTarget.value)} value={name} />
       </Field>
       <Field title="Bio">
-        <TextArea
-          onChange={(event) => onBioChange(event.currentTarget.value)}
-          rows={6}
-          value={bio}
-        />
+        <TextArea onChange={(event) => setBio(event.currentTarget.value)} rows={6} value={bio} />
       </Field>
     </EditorShell>
   );
 }
 
 /**
- * Reference editing: picks an author for `post.author`. The list comes from
- * the same normalized cache, so names stay live here too.
+ * Reference editing: picks an author for `post.author`. The options render
+ * from the same normalized cache as everything else, so names stay current
+ * here too.
  */
 function AuthorPicker({
   onChange,
@@ -290,8 +289,6 @@ function AuthorPicker({
 }
 
 function AuthorOption({ authorRef }: { authorRef: ViewRef<"author"> }) {
-  // `useView` reads from the normalized cache and re-renders on any cache
-  // write, so option labels update when authors are renamed elsewhere.
   const author = useView(AuthorPickerView, authorRef);
   return <option value={author._id}>{author.name || "Unnamed"}</option>;
 }

@@ -1,0 +1,38 @@
+# Working in this repository
+
+Verify changes with:
+
+- `pnpm test` — vitest suite for `@sanity-labs/fate`
+- `pnpm typecheck` — TypeScript 7 across the adapter and the example studio
+- `pnpm lint` / `pnpm format` — oxlint and oxfmt
+- `pnpm dev` — the example studio on http://localhost:3333 (requires a signed-in Sanity user or a `#token=` URL)
+- Migrations (from `examples/studio`, with `SANITY_AUTH_TOKEN` set): `pnpm seed`, `pnpm multiplayer`, `pnpm clear`
+
+# Using fate for React applications
+
+This guidance follows the official fate template `AGENTS.md` (linked from
+[fate.technology](https://fate.technology) under "AI-Ready"), adapted for this repository. fate
+builds on Async React (React 19.2): Actions, Suspense, and `use` — do not reinvent loading flags,
+debouncing, or draft/reset state machines around it.
+
+## Core Workflow
+
+- **Define views with explicit selections:** `view<T>()({...})` objects, composed via spreads, resolved with `useView`/`useLiveView`. Keep them co-located with components (see `examples/studio/src/tool/views.ts`).
+- **Resolve data via references:** Pass `ViewRef`s to downstream components, name the prop after the result data, and rename in destructuring: `const PostRow = ({ post: postRef }: { post: ViewRef<'post'> }) => { const post = useLiveView(PostRowView, postRef); ... }`.
+- **Request data at screen roots:** One `useRequest` per screen root, wrapped in `Suspense` and an error boundary.
+- **Entity types come from typegen:** `examples/studio/src/fate/mapping.ts` derives fate entities from `sanity.types.ts`. Do not redefine entity shapes ad hoc; run `pnpm typegen` after schema changes.
+
+## Actions & Mutations
+
+- **Prefer `fate.actions` with `useActionState`:** `const [result, action, isPending] = useActionState(fate.actions.post.update, null)`. For multi-field forms, wrap `fate.mutations.*` in a custom `useActionState` async action (the pattern of fate's own `CreatePost` example) and submit through a `<form action={...}>`.
+- **Optimistic updates by default:** Pass `optimistic` payloads matching the expected server change; fate re-renders only views selecting the changed fields and rolls back automatically on failure.
+- **No manual debouncing or draft state:** Controlled inputs with `useState` + a submit action are enough. `isPending` from `useActionState` is the loading state.
+- **Deletions:** Pass `delete: true` to evict records from the cache and prune lists.
+- **New records:** Client-generated `_id` (`crypto.randomUUID()`), `insert: 'before'` for newest-first lists, and a `view` selection so the read-back covers list rows.
+- **Wrap non-action UI:** `@sanity/ui` buttons have no `action` prop; wrap dispatches in `startTransition`.
+
+## Sanity specifics
+
+- Entities are Sanity documents: identity is `_id`, fate type names are `_type` values, and every declared relation in the mapping is a **reference** (dereferenced with `->` by the transport). Inline objects stay plain data.
+- Documents use `liveEdit: true` semantics: no drafts, no versions; mutations patch published documents directly.
+- Live updates flow through one shared `client.listen` stream per transport; `useLiveView`/`useLiveListView` subscribe per entity/connection. Do not add polling.
