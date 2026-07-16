@@ -162,14 +162,18 @@ function AuthorRow({
 }
 
 /**
- * Finds the scrollable ancestor pane so the IntersectionObserver measures
- * against the pane (which clips the sentinel), not the viewport.
+ * Finds the ancestor that actually scrolls the list (scrollable overflow
+ * styles AND real overflowing content) so the IntersectionObserver measures
+ * against the correct clip rect. Falls back to the viewport.
  */
 function getScrollParent(element: HTMLElement): HTMLElement | null {
   let node = element.parentElement;
   while (node) {
     const { overflowY } = getComputedStyle(node);
-    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+    if (
+      (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") &&
+      node.scrollHeight > node.clientHeight
+    ) {
       return node;
     }
     node = node.parentElement;
@@ -204,7 +208,7 @@ function LoadMoreSentinel({
           void loadNext();
         }
       },
-      { root: getScrollParent(element), rootMargin: "300px" },
+      { root: getScrollParent(element), rootMargin: "100px" },
     );
 
     observer.observe(element);
