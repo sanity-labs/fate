@@ -8,6 +8,14 @@ Verify changes with:
 - `pnpm dev` — the example studio on http://localhost:3333 (requires a signed-in Sanity user or a `#token=` URL)
 - Migrations (from `examples/studio`, with `SANITY_AUTH_TOKEN` set): `pnpm seed`, `pnpm multiplayer`, `pnpm clear`
 
+## Cursor Cloud specific instructions
+
+- The VM injects `STUDIO_AUTH_TOKEN` (robot token, Editor on project `ppsg7ml5`). Use it for:
+  - Browser login: open `http://localhost:<port>/#token=<STUDIO_AUTH_TOKEN>` (build the URL with `node -e "console.log('http://localhost:3333/#token=' + encodeURIComponent(process.env.STUDIO_AUTH_TOKEN))"`). Without it the studio shows "Signed out".
+  - CLI/migrations and API calls: `export SANITY_AUTH_TOKEN="$STUDIO_AUTH_TOKEN"`.
+- `sanity dev` picks its port from `SANITY_STUDIO_SERVER_PORT`. When iterating on code inside `node_modules` or fighting stale browser module caches, start the studio on a fresh port — vite's optimized-deps URLs (`?v=<browserHash>`) are cached immutably per origin and the hash does not change when `node_modules` content changes.
+- Reset or reseed the dataset with the `clear` + `seed` migrations; `seed` is idempotent (deterministic ids `post-001`…`post-060`, `author-01`…`author-08`).
+
 # Using fate for React applications
 
 This guidance follows the official fate template `AGENTS.md` (linked from
