@@ -267,7 +267,8 @@ export function createSanityTransport<
           }
 
           if (!record) {
-            handlers.onDelete?.(id);
+            // Deleted between the event and the refetch; the `disappear`
+            // handler below owns deletions.
             return;
           }
 
@@ -311,7 +312,15 @@ export function createSanityTransport<
         }
 
         if (event.transition === "disappear") {
-          handlers.onDelete?.(id);
+          // Intentionally NOT `handlers.onDelete`: fate evicts the record
+          // synchronously, and components still rendering it (list rows one
+          // deferred render behind, or an open editor) would re-read missing
+          // data. `react-fate`'s `useView` returns a fresh promise from every
+          // `getSnapshot` call while such a read is pending, which loops the
+          // render into React's "Maximum update depth exceeded" error
+          // (upstream issue). Deletions instead flow through the connection
+          // `deleteEdge` event: rows unmount via list pruning and the record
+          // is garbage-collected by fate once released.
           return;
         }
 

@@ -160,7 +160,12 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
   const remove = () => {
     onDeleted();
     startTransition(() => {
-      void deletePost({ delete: true, input: { _id: id } });
+      // Intentionally without `delete: true`: fate's synchronous cache
+      // eviction can crash components that are still rendering the entity
+      // (react-fate's `useView` loops on pending reads — upstream issue).
+      // The row is pruned moments later by the listener's `disappear` →
+      // `deleteEdge` event instead.
+      void deletePost({ input: { _id: id } });
     });
   };
 
@@ -240,7 +245,9 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
   const remove = () => {
     onDeleted();
     startTransition(() => {
-      void deleteAuthor({ delete: true, input: { _id: id } });
+      // See PostEditor.remove: deletion is reconciled through the listener
+      // instead of fate's synchronous optimistic eviction.
+      void deleteAuthor({ input: { _id: id } });
     });
   };
 

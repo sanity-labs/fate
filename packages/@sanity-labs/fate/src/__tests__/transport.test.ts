@@ -291,8 +291,12 @@ describe("subscribeById", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(onData).toHaveBeenCalledTimes(1);
 
+    // Deletions are intentionally not entity events (fate's synchronous
+    // eviction crashes components still rendering the entity); they flow
+    // through connection `deleteEdge` events instead.
     fake.lastStream.emit({ documentId: "p1", transition: "disappear", type: "mutation" });
-    expect(onDelete).toHaveBeenCalledWith("p1");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(onDelete).not.toHaveBeenCalled();
 
     unsubscribe();
     await vi.waitFor(() => expect(fake.lastStream.unsubscribed).toBe(1));
@@ -321,11 +325,12 @@ describe("subscribeById", () => {
     unsubscribe();
   });
 
-  test("deletes when the refetch finds no document", async () => {
+  test("ignores refetches that find no document (deletion owns that path)", async () => {
     const { fake, transport } = createTransport(() => null);
+    const onData = vi.fn();
     const onDelete = vi.fn();
     const unsubscribe = transport.subscribeById!("post", "p1", ["title"], undefined, {
-      onData: vi.fn(),
+      onData,
       onDelete,
     });
 
@@ -336,7 +341,10 @@ describe("subscribeById", () => {
       type: "mutation",
     });
 
-    await vi.waitFor(() => expect(onDelete).toHaveBeenCalledWith("p1"));
+    await vi.waitFor(() => expect(fake.fetches.length).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(onData).not.toHaveBeenCalled();
+    expect(onDelete).not.toHaveBeenCalled();
     unsubscribe();
   });
 });

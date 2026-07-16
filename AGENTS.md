@@ -27,7 +27,7 @@ debouncing, or draft/reset state machines around it.
 - **Prefer `fate.actions` with `useActionState`:** `const [result, action, isPending] = useActionState(fate.actions.post.update, null)`. For multi-field forms, wrap `fate.mutations.*` in a custom `useActionState` async action (the pattern of fate's own `CreatePost` example) and submit through a `<form action={...}>`.
 - **Optimistic updates by default:** Pass `optimistic` payloads matching the expected server change; fate re-renders only views selecting the changed fields and rolls back automatically on failure.
 - **No manual debouncing or draft state:** Controlled inputs with `useState` + a submit action are enough. `isPending` from `useActionState` is the loading state.
-- **Deletions:** Pass `delete: true` to evict records from the cache and prune lists.
+- **Deletions (Sanity-specific):** Do NOT pass `delete: true` in this repository. fate's synchronous cache eviction crashes components still rendering the entity (`react-fate`'s `useView` returns a fresh thenable from `getSnapshot` while a read is pending → React "Maximum update depth exceeded"; upstream issue). Deletions are reconciled through the shared listener instead: `disappear` → connection `deleteEdge` prunes rows, and unreferenced records are garbage-collected.
 - **New records:** Client-generated `_id` (`crypto.randomUUID()`), `insert: 'before'` for newest-first lists, and a `view` selection so the read-back covers list rows.
 - **Wrap non-action UI:** `@sanity/ui` buttons have no `action` prop; wrap dispatches in `startTransition`.
 
