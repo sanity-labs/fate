@@ -149,9 +149,11 @@ export function createSanityTransport<
         throw new Error(`@sanity-labs/fate: Unknown entity type '${type}'.`);
       }
 
+      // The `_type` guard keeps ids that belong to other types (e.g. from a
+      // hand-edited URL) out of fate's cache for this type.
       return await client.fetch<Array<unknown>>(
-        `*[_id in $__ids] ${projectionFor(type, select)}`,
-        { __ids: ids.map(String) },
+        `*[_id in $__ids && _type == $__type] ${projectionFor(type, select)}`,
+        { __ids: ids.map(String), __type: type },
         { tag: "fate.by-id" },
       );
     },

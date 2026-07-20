@@ -1,7 +1,8 @@
 import { AddIcon } from "@sanity/icons/Add";
 import { Box, Button, Card, Flex, Inline, Spinner, Stack, Text } from "@sanity/ui";
-import { startTransition, Suspense, useActionState, useState } from "react";
+import { startTransition, Suspense, useActionState } from "react";
 import { useFateClient } from "react-fate";
+import { useRouter } from "sanity/router";
 import { AuthorList, PostList } from "./DocumentList.tsx";
 import { AuthorEditor, PostEditor } from "./editors.tsx";
 import { PostRowView } from "./views.ts";
@@ -12,17 +13,20 @@ type DocumentType = "author" | "post";
  * Master/detail layout in the spirit of `sanity/structure`: a type switcher,
  * a live document list with auto load-more, and a detail pane that edits the
  * selected document with optimistic updates.
+ *
+ * Navigation state lives in the studio router
+ * (`/fate/:documentType/:documentId`), so the selected document survives
+ * page reloads and back/forward works.
  */
 export function MasterDetail() {
-  const [documentType, setDocumentType] = useState<DocumentType>("post");
-  const [selection, setSelection] = useState<Record<DocumentType, string | null>>({
-    author: null,
-    post: null,
-  });
+  const { navigate, state } = useRouter();
 
-  const selectedId = selection[documentType];
+  const documentType: DocumentType = state["documentType"] === "author" ? "author" : "post";
+  const selectedId = typeof state["documentId"] === "string" ? state["documentId"] : null;
+
+  const setDocumentType = (type: DocumentType) => navigate({ documentType: type });
   const select = (id: string | null) =>
-    setSelection((previous) => ({ ...previous, [documentType]: id }));
+    navigate(id ? { documentId: id, documentType } : { documentType });
 
   return (
     <Flex height="fill" overflow="hidden">

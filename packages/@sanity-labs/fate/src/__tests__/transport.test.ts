@@ -53,9 +53,9 @@ describe("fetchById", () => {
     expect(result).toBe(records);
     expect(fake.fetches).toHaveLength(1);
     expect(fake.fetches[0]?.query).toBe(
-      '*[_id in $__ids] { _id, _rev, _type, "author": author->{ _id, _type, name }, title }',
+      '*[_id in $__ids && _type == $__type] { _id, _rev, _type, "author": author->{ _id, _type, name }, title }',
     );
-    expect(fake.fetches[0]?.params).toEqual({ __ids: ["p1", "p2"] });
+    expect(fake.fetches[0]?.params).toEqual({ __ids: ["p1", "p2"], __type: "post" });
   });
 
   test("rejects unknown types", async () => {
