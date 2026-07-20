@@ -2,8 +2,8 @@ import { TrashIcon } from "@sanity/icons/Trash";
 import {
   Badge,
   Box,
-  Button,
   Card,
+  Button,
   Flex,
   Select,
   Stack,
@@ -11,7 +11,7 @@ import {
   TextArea,
   TextInput,
 } from "@sanity/ui";
-import { startTransition, useActionState, useState, type ReactNode } from "react";
+import { startTransition, useActionState, useRef, useState, type ReactNode } from "react";
 import {
   useFateClient,
   useListView,
@@ -27,6 +27,69 @@ import {
   AuthorPickerView,
   PostEditView,
 } from "./views.ts";
+
+type AutoSaveState<Values> = {
+  error: Error | undefined;
+  saved: Values;
+};
+
+/**
+ * Sanity Studio has no Save button — documents auto-save while typing. This
+ * mirrors that with Async React alone: every keystroke updates the controlled
+ * values and dispatches the save action. `useActionState` serializes the
+ * dispatches, and because each run reads the *latest* values and diffs them
+ * against the last-saved state, queued-up runs behind an in-flight request
+ * collapse into no-ops. Sustained typing therefore settles into one `set`
+ * patch per request round-trip (much like the studio's own patch cadence) —
+ * no timers, no debounce, no effects.
+ *
+ * Each patch carries an `optimistic` payload, so the fate cache — and with it
+ * the list rows — tracks the keyboard while the request is still in flight,
+ * with automatic rollback if a patch fails. Failed changes stay "dirty"
+ * (their values still differ from `saved`) and retry on the next keystroke.
+ */
+function useAutoSave<Values extends Record<string, string>>(
+  initial: Values,
+  save: (changed: Partial<Values>) => Promise<{ error: Error | undefined }>,
+): {
+  error: Error | undefined;
+  isSaving: boolean;
+  update: (patch: Partial<Values>) => void;
+  values: Values;
+} {
+  const [values, setValues] = useState(initial);
+  // Latest-value handoff between the input handlers and the queued action
+  // runs; written only from event handlers.
+  const latest = useRef(values);
+
+  const [state, flush, isSaving] = useActionState<AutoSaveState<Values>>(
+    async (previous) => {
+      const next = latest.current;
+      const changed: Partial<Values> = {};
+      for (const key of Object.keys(next) as Array<keyof Values>) {
+        if (next[key] !== previous.saved[key]) {
+          changed[key] = next[key];
+        }
+      }
+
+      if (Object.keys(changed).length === 0) {
+        return previous;
+      }
+
+      const { error } = await save(changed);
+      return error ? { ...previous, error } : { error: undefined, saved: next };
+    },
+    { error: undefined, saved: initial },
+  );
+
+  const update = (patch: Partial<Values>) => {
+    latest.current = { ...latest.current, ...patch };
+    setValues(latest.current);
+    startTransition(flush);
+  };
+
+  return { error: state.error, isSaving, update, values };
+}
 
 function Field({ children, title }: { children: ReactNode; title: string }) {
   return (
@@ -44,115 +107,89 @@ function EditorShell({
   error,
   meta,
   onDelete,
-  onSubmit,
-  pending,
+  saving,
   title,
 }: {
   children: ReactNode;
   error: Error | undefined;
   meta: string;
   onDelete: () => void;
-  onSubmit: () => void;
-  pending: boolean;
+  saving: boolean;
   title: string;
 }) {
   return (
     <Box padding={4}>
-      <form action={onSubmit}>
-        <Stack space={4}>
-          <Flex align="center" justify="space-between">
-            <Stack space={2}>
-              <Text size={2} weight="semibold">
-                {title}
-              </Text>
-              <Text muted size={1}>
-                {meta}
-              </Text>
-            </Stack>
-            <Flex align="center" gap={2}>
-              <Badge tone="positive">Live</Badge>
-              <Button
-                icon={TrashIcon}
-                mode="ghost"
-                onClick={onDelete}
-                text="Delete"
-                tone="critical"
-              />
-            </Flex>
-          </Flex>
-          {error ? (
-            <Card padding={3} radius={2} tone="critical">
-              <Text size={1}>{error.message}</Text>
-            </Card>
-          ) : null}
-          {children}
-          <Flex justify="flex-end">
+      <Stack space={4}>
+        <Flex align="center" justify="space-between">
+          <Stack space={2}>
+            <Text size={2} weight="semibold">
+              {title}
+            </Text>
+            <Text muted size={1}>
+              {meta}
+            </Text>
+          </Stack>
+          <Flex align="center" gap={2}>
+            <Badge tone={saving ? "caution" : "positive"}>{saving ? "Saving…" : "Live"}</Badge>
             <Button
-              disabled={pending}
-              text={pending ? "Saving…" : "Save"}
-              tone="primary"
-              type="submit"
+              icon={TrashIcon}
+              mode="ghost"
+              onClick={onDelete}
+              text="Delete"
+              tone="critical"
             />
           </Flex>
-        </Stack>
-      </form>
+        </Flex>
+        {error ? (
+          <Card padding={3} radius={2} tone="critical">
+            <Text size={1}>{error.message}</Text>
+          </Card>
+        ) : null}
+        {children}
+      </Stack>
     </Box>
   );
 }
 
 /**
- * Edits a post through fate actions, the way fate intends with Async React:
- * plain controlled inputs, a form `action` wired to `useActionState`, and an
- * `optimistic` payload so the save is reflected everywhere instantly (list
- * rows included) with automatic rollback on failure.
- *
- * Documents use `liveEdit` semantics: saves patch the published document
- * directly. Only fields the user actually changed (relative to what they saw
- * when the editor opened) are included in the `set` patch.
+ * Edits a post with studio-style auto-save: fields commit while typing
+ * through the collapsed action queue, each patch optimistic so list rows
+ * follow the keyboard. `liveEdit` semantics — patches land directly on the
+ * published document.
  */
 export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => void }) {
   const fate = useFateClient();
   const { post: postRef } = useRequest({ post: { id, view: PostEditView } });
   const post = useLiveView(PostEditView, postRef);
 
-  // The editor remounts per document (keyed by id upstream), so lazy
-  // `useState` initializers capture the values the user started editing from.
+  // The editor remounts per document (keyed by id upstream), so the lazy
+  // initializer captures the values the user started editing from.
   const [initial] = useState(() => ({
     body: post.body ?? "",
     slug: post.slug?.current ?? "",
     title: post.title ?? "",
   }));
-  const [title, setTitle] = useState(initial.title);
-  const [slug, setSlug] = useState(initial.slug);
-  const [body, setBody] = useState(initial.body);
 
-  const [saveState, save, isSaving] = useActionState(async () => {
+  const { error, isSaving, update, values } = useAutoSave(initial, (changed) => {
     const set: Partial<PostAttributes> = {};
     const optimistic: { _id: string; body?: string; slug?: { current: string }; title?: string } = {
       _id: id,
     };
-    if (title !== initial.title) {
-      set.title = title;
-      optimistic.title = title;
+    if (changed.title !== undefined) {
+      set.title = changed.title;
+      optimistic.title = changed.title;
     }
-    if (slug !== initial.slug) {
-      set.slug = { _type: "slug", current: slug };
-      optimistic.slug = { current: slug };
+    if (changed.slug !== undefined) {
+      set.slug = { _type: "slug", current: changed.slug };
+      optimistic.slug = { current: changed.slug };
     }
-    if (body !== initial.body) {
-      set.body = body;
-      optimistic.body = body;
-    }
-
-    if (Object.keys(set).length === 0) {
-      return null;
+    if (changed.body !== undefined) {
+      set.body = changed.body;
+      optimistic.body = changed.body;
     }
 
-    return await fate.mutations.post.update({
-      input: { _id: id, set },
-      optimistic,
-    });
-  }, null);
+    return fate.mutations.post.update({ input: { _id: id, set }, optimistic });
+  });
 
   const [, updateAuthor] = useActionState(fate.actions.post.update, null);
   const [, deletePost] = useActionState(fate.actions.post.delete, null);
@@ -171,18 +208,23 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
 
   return (
     <EditorShell
-      error={saveState?.error}
+      error={error}
       meta={`${post._id} · updated ${formatDateTime(post._updatedAt)}`}
       onDelete={remove}
-      onSubmit={save}
-      pending={isSaving}
+      saving={isSaving}
       title={post.title || "Untitled"}
     >
       <Field title="Title">
-        <TextInput onChange={(event) => setTitle(event.currentTarget.value)} value={title} />
+        <TextInput
+          onChange={(event) => update({ title: event.currentTarget.value })}
+          value={values.title}
+        />
       </Field>
       <Field title="Slug">
-        <TextInput onChange={(event) => setSlug(event.currentTarget.value)} value={slug} />
+        <TextInput
+          onChange={(event) => update({ slug: event.currentTarget.value })}
+          value={values.slug}
+        />
       </Field>
       <Field title="Author">
         <AuthorPicker
@@ -206,7 +248,11 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
         <TextInput readOnly value={formatDateTime(post.publishedAt)} />
       </Field>
       <Field title="Body">
-        <TextArea onChange={(event) => setBody(event.currentTarget.value)} rows={10} value={body} />
+        <TextArea
+          onChange={(event) => update({ body: event.currentTarget.value })}
+          rows={10}
+          value={values.body}
+        />
       </Field>
     </EditorShell>
   );
@@ -218,27 +264,13 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
   const author = useLiveView(AuthorEditView, authorRef);
 
   const [initial] = useState(() => ({ bio: author.bio ?? "", name: author.name ?? "" }));
-  const [name, setName] = useState(initial.name);
-  const [bio, setBio] = useState(initial.bio);
 
-  const [saveState, save, isSaving] = useActionState(async () => {
-    const set: { bio?: string; name?: string } = {};
-    if (name !== initial.name) {
-      set.name = name;
-    }
-    if (bio !== initial.bio) {
-      set.bio = bio;
-    }
-
-    if (Object.keys(set).length === 0) {
-      return null;
-    }
-
-    return await fate.mutations.author.update({
-      input: { _id: id, set },
-      optimistic: { _id: id, ...set },
-    });
-  }, null);
+  const { error, isSaving, update, values } = useAutoSave(initial, (changed) =>
+    fate.mutations.author.update({
+      input: { _id: id, set: changed },
+      optimistic: { _id: id, ...changed },
+    }),
+  );
 
   const [, deleteAuthor] = useActionState(fate.actions.author.delete, null);
 
@@ -253,18 +285,24 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
 
   return (
     <EditorShell
-      error={saveState?.error}
+      error={error}
       meta={`${author._id} · updated ${formatDateTime(author._updatedAt)}`}
       onDelete={remove}
-      onSubmit={save}
-      pending={isSaving}
+      saving={isSaving}
       title={author.name || "Unnamed"}
     >
       <Field title="Name">
-        <TextInput onChange={(event) => setName(event.currentTarget.value)} value={name} />
+        <TextInput
+          onChange={(event) => update({ name: event.currentTarget.value })}
+          value={values.name}
+        />
       </Field>
       <Field title="Bio">
-        <TextArea onChange={(event) => setBio(event.currentTarget.value)} rows={6} value={bio} />
+        <TextArea
+          onChange={(event) => update({ bio: event.currentTarget.value })}
+          rows={6}
+          value={values.bio}
+        />
       </Field>
     </EditorShell>
   );
@@ -289,13 +327,13 @@ function AuthorPicker({
     <Select onChange={(event) => onChange(event.currentTarget.value || null)} value={value}>
       <option value="">No author</option>
       {items?.map(({ node }) => (
-        <AuthorOption authorRef={node} key={node.id} />
+        <AuthorOption author={node} key={node.id} />
       ))}
     </Select>
   );
 }
 
-function AuthorOption({ authorRef }: { authorRef: ViewRef<"author"> }) {
+function AuthorOption({ author: authorRef }: { author: ViewRef<"author"> }) {
   const author = useView(AuthorPickerView, authorRef);
   return <option value={author._id}>{author.name || "Unnamed"}</option>;
 }

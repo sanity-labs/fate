@@ -32,9 +32,10 @@ debouncing, or draft/reset state machines around it.
 
 ## Actions & Mutations
 
-- **Prefer `fate.actions` with `useActionState`:** `const [result, action, isPending] = useActionState(fate.actions.post.update, null)`. For multi-field forms, wrap `fate.mutations.*` in a custom `useActionState` async action (the pattern of fate's own `CreatePost` example) and submit through a `<form action={...}>`.
+- **Prefer `fate.actions` with `useActionState`:** `const [result, action, isPending] = useActionState(fate.actions.post.update, null)`. For custom flows, wrap `fate.mutations.*` in a custom `useActionState` async action (the pattern of fate's own `CreatePost` example).
+- **Auto-save like the studio (no Save buttons):** Sanity Studio auto-saves. Editors here dispatch the save action on every keystroke; `useActionState` serializes dispatches, and the action reads the _latest_ values and diffs them against the last-saved state carried in the action state, so runs queued behind an in-flight request collapse into no-ops. Sustained typing settles into roughly one `set` patch per request round-trip. See `useAutoSave` in `examples/studio/src/tool/editors.tsx` — no timers, no debounce, no effects.
 - **Optimistic updates by default:** Pass `optimistic` payloads matching the expected server change; fate re-renders only views selecting the changed fields and rolls back automatically on failure.
-- **No manual debouncing or draft state:** Controlled inputs with `useState` + a submit action are enough. `isPending` from `useActionState` is the loading state.
+- **No manual debouncing or draft-reset effects:** Controlled inputs with `useState` + action dispatches are enough. `isPending` from `useActionState` is the saving indicator.
 - **Deletions (Sanity-specific):** Do NOT pass `delete: true` in this repository. fate's synchronous cache eviction crashes components still rendering the entity (`react-fate`'s `useView` returns a fresh thenable from `getSnapshot` while a read is pending → React "Maximum update depth exceeded"; upstream issue). Deletions are reconciled through the shared listener instead: `disappear` → connection `deleteEdge` prunes rows, and unreferenced records are garbage-collected.
 - **New records:** Client-generated `_id` (`crypto.randomUUID()`), `insert: 'before'` for newest-first lists, and a `view` selection so the read-back covers list rows.
 - **Wrap non-action UI:** `@sanity/ui` buttons have no `action` prop; wrap dispatches in `startTransition`.
