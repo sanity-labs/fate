@@ -1,7 +1,15 @@
 import { Box, Card, Flex, Spinner, Stack, Text } from "@sanity/ui";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { useLiveListView, useLiveView, useRequest, type ViewRef } from "react-fate";
-import { AuthorConnectionView, AuthorRowView, PostConnectionView, PostRowView } from "./views.ts";
+import { useFateClient, useLiveListView, useLiveView, useRequest, type ViewRef } from "react-fate";
+import {
+  AuthorConnectionView,
+  AuthorEditView,
+  AuthorPickerConnectionView,
+  AuthorRowView,
+  PostConnectionView,
+  PostEditView,
+  PostRowView,
+} from "./views.ts";
 
 type ListProps = {
   onSelect: (id: string) => void;
@@ -100,16 +108,28 @@ function PostRow({
   post: ViewRef<"post">;
   selectedId: string | null;
 }) {
+  const fate = useFateClient();
   // Every visible row is live: remote edits stream in through the shared
   // listener and only re-render rows whose selected fields changed.
   const post = useLiveView(PostRowView, postRef);
   const selected = post._id === selectedId;
+
+  // Prefetch on hover/focus: fire the exact request the editor will make so
+  // its `useRequest` resolves from the request cache and the pane opens
+  // without suspending. fate dedupes by request identity, so repeat hovers
+  // are no-ops; failures are dropped and the click fetches normally.
+  const prefetch = () => {
+    void fate.request({ post: { id: post._id, view: PostEditView } }).catch(() => {});
+    void fate.request({ authors: { list: AuthorPickerConnectionView } }).catch(() => {});
+  };
 
   return (
     <Card
       as="button"
       data-list-index={index}
       onClick={() => onSelect(post._id)}
+      onFocus={prefetch}
+      onPointerEnter={prefetch}
       padding={3}
       radius={2}
       tone={selected ? "primary" : "default"}
@@ -137,14 +157,21 @@ function AuthorRow({
   onSelect: (id: string) => void;
   selectedId: string | null;
 }) {
+  const fate = useFateClient();
   const author = useLiveView(AuthorRowView, authorRef);
   const selected = author._id === selectedId;
+
+  const prefetch = () => {
+    void fate.request({ author: { id: author._id, view: AuthorEditView } }).catch(() => {});
+  };
 
   return (
     <Card
       as="button"
       data-list-index={index}
       onClick={() => onSelect(author._id)}
+      onFocus={prefetch}
+      onPointerEnter={prefetch}
       padding={3}
       radius={2}
       tone={selected ? "primary" : "default"}

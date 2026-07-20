@@ -28,6 +28,7 @@ debouncing, or draft/reset state machines around it.
 - **Define views with explicit selections:** `view<T>()({...})` objects, composed via spreads, resolved with `useView`/`useLiveView`. Keep them co-located with components (see `examples/studio/src/tool/views.ts`).
 - **Resolve data via references:** Pass `ViewRef`s to downstream components, name the prop after the result data, and rename in destructuring: `const PostRow = ({ post: postRef }: { post: ViewRef<'post'> }) => { const post = useLiveView(PostRowView, postRef); ... }`.
 - **Request data at screen roots:** One `useRequest` per screen root, wrapped in `Suspense` and an error boundary.
+- **Prefetch with imperative requests:** `fate.request(...)` outside render is the documented preload idiom. Fire the _exact same request shape_ a target screen's `useRequest` uses (same root name, id, and view instance) on hover/focus so navigation resolves from the request cache without suspending; fate dedupes by request identity, so repeat hovers are no-ops (see the rows in `examples/studio/src/tool/DocumentList.tsx`).
 - **Entity types come from typegen:** `examples/studio/src/fate/mapping.ts` derives fate entities from `sanity.types.ts`. Do not redefine entity shapes ad hoc; run `pnpm typegen` after schema changes.
 
 ## Actions & Mutations
