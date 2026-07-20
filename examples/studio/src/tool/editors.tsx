@@ -1,17 +1,6 @@
 import { TrashIcon } from "@sanity/icons/Trash";
-import {
-  Badge,
-  Box,
-  Card,
-  Button,
-  Flex,
-  Select,
-  Stack,
-  Text,
-  TextArea,
-  TextInput,
-} from "@sanity/ui";
-import { startTransition, useActionState, useRef, useState, type ReactNode } from "react";
+import { Badge, Box, Button, Card, Flex, Select, Stack, Text, TextInput } from "@sanity/ui";
+import { startTransition, useActionState, type ReactNode } from "react";
 import {
   useFateClient,
   useListView,
@@ -20,76 +9,13 @@ import {
   useView,
   type ViewRef,
 } from "react-fate";
-import type { PostAttributes } from "../fate/mapping.ts";
+import { FateTextArea, FateTextInput } from "./inputs.tsx";
 import {
   AuthorEditView,
   AuthorPickerConnectionView,
   AuthorPickerView,
   PostEditView,
 } from "./views.ts";
-
-type AutoSaveState<Values> = {
-  error: Error | undefined;
-  saved: Values;
-};
-
-/**
- * Sanity Studio has no Save button — documents auto-save while typing. This
- * mirrors that with Async React alone: every keystroke updates the controlled
- * values and dispatches the save action. `useActionState` serializes the
- * dispatches, and because each run reads the *latest* values and diffs them
- * against the last-saved state, queued-up runs behind an in-flight request
- * collapse into no-ops. Sustained typing therefore settles into one `set`
- * patch per request round-trip (much like the studio's own patch cadence) —
- * no timers, no debounce, no effects.
- *
- * Each patch carries an `optimistic` payload, so the fate cache — and with it
- * the list rows — tracks the keyboard while the request is still in flight,
- * with automatic rollback if a patch fails. Failed changes stay "dirty"
- * (their values still differ from `saved`) and retry on the next keystroke.
- */
-function useAutoSave<Values extends Record<string, string>>(
-  initial: Values,
-  save: (changed: Partial<Values>) => Promise<{ error: Error | undefined }>,
-): {
-  error: Error | undefined;
-  isSaving: boolean;
-  update: (patch: Partial<Values>) => void;
-  values: Values;
-} {
-  const [values, setValues] = useState(initial);
-  // Latest-value handoff between the input handlers and the queued action
-  // runs; written only from event handlers.
-  const latest = useRef(values);
-
-  const [state, flush, isSaving] = useActionState<AutoSaveState<Values>>(
-    async (previous) => {
-      const next = latest.current;
-      const changed: Partial<Values> = {};
-      for (const key of Object.keys(next) as Array<keyof Values>) {
-        if (next[key] !== previous.saved[key]) {
-          changed[key] = next[key];
-        }
-      }
-
-      if (Object.keys(changed).length === 0) {
-        return previous;
-      }
-
-      const { error } = await save(changed);
-      return error ? { ...previous, error } : { error: undefined, saved: next };
-    },
-    { error: undefined, saved: initial },
-  );
-
-  const update = (patch: Partial<Values>) => {
-    latest.current = { ...latest.current, ...patch };
-    setValues(latest.current);
-    startTransition(flush);
-  };
-
-  return { error: state.error, isSaving, update, values };
-}
 
 function Field({ children, title }: { children: ReactNode; title: string }) {
   return (
@@ -152,46 +78,19 @@ function EditorShell({
 }
 
 /**
- * Edits a post with studio-style auto-save: fields commit while typing
- * through the collapsed action queue, each patch optimistic so list rows
- * follow the keyboard. `liveEdit` semantics — patches land directly on the
- * published document.
+ * Studio-style auto-save on modern React primitives: the fields render the
+ * live cache value (`useLiveView`), each keystroke dispatches one serialized
+ * `fate.actions.post.update` with a fate `optimistic` payload (list rows and
+ * other views track the keyboard), and `<FateTextInput>` overlays the typed
+ * text through `useOptimistic` while the action queue drains. No Save button,
+ * no local draft state.
  */
 export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => void }) {
   const fate = useFateClient();
   const { post: postRef } = useRequest({ post: { id, view: PostEditView } });
   const post = useLiveView(PostEditView, postRef);
 
-  // The editor remounts per document (keyed by id upstream), so the lazy
-  // initializer captures the values the user started editing from.
-  const [initial] = useState(() => ({
-    body: post.body ?? "",
-    slug: post.slug?.current ?? "",
-    title: post.title ?? "",
-  }));
-
-  const { error, isSaving, update, values } = useAutoSave(initial, (changed) => {
-    const set: Partial<PostAttributes> = {};
-    const optimistic: { _id: string; body?: string; slug?: { current: string }; title?: string } = {
-      _id: id,
-    };
-    if (changed.title !== undefined) {
-      set.title = changed.title;
-      optimistic.title = changed.title;
-    }
-    if (changed.slug !== undefined) {
-      set.slug = { _type: "slug", current: changed.slug };
-      optimistic.slug = { current: changed.slug };
-    }
-    if (changed.body !== undefined) {
-      set.body = changed.body;
-      optimistic.body = changed.body;
-    }
-
-    return fate.mutations.post.update({ input: { _id: id, set }, optimistic });
-  });
-
-  const [, updateAuthor] = useActionState(fate.actions.post.update, null);
+  const [updateState, update, isSaving] = useActionState(fate.actions.post.update, null);
   const [, deletePost] = useActionState(fate.actions.post.delete, null);
 
   const remove = () => {
@@ -208,31 +107,36 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
 
   return (
     <EditorShell
-      error={error}
+      error={updateState?.error}
       meta={`${post._id} · updated ${formatDateTime(post._updatedAt)}`}
       onDelete={remove}
       saving={isSaving}
       title={post.title || "Untitled"}
     >
       <Field title="Title">
-        <TextInput
-          onChange={(event) => update({ title: event.currentTarget.value })}
-          value={values.title}
+        <FateTextInput
+          action={(title) =>
+            update({ input: { _id: id, set: { title } }, optimistic: { _id: id, title } })
+          }
+          value={post.title ?? ""}
         />
       </Field>
       <Field title="Slug">
-        <TextInput
-          onChange={(event) => update({ slug: event.currentTarget.value })}
-          value={values.slug}
+        <FateTextInput
+          action={(current) =>
+            update({
+              input: { _id: id, set: { slug: { _type: "slug", current } } },
+              optimistic: { _id: id, slug: { current } },
+            })
+          }
+          value={post.slug?.current ?? ""}
         />
       </Field>
       <Field title="Author">
         <AuthorPicker
           onChange={(authorId) =>
-            // Discrete widget: commit immediately through a fate action with
-            // an optimistic reference swap, like the docs' Like button.
             startTransition(() => {
-              void updateAuthor({
+              void update({
                 input: {
                   _id: id,
                   set: { author: authorId ? { _ref: authorId, _type: "reference" } : null },
@@ -248,10 +152,12 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
         <TextInput readOnly value={formatDateTime(post.publishedAt)} />
       </Field>
       <Field title="Body">
-        <TextArea
-          onChange={(event) => update({ body: event.currentTarget.value })}
+        <FateTextArea
+          action={(body) =>
+            update({ input: { _id: id, set: { body } }, optimistic: { _id: id, body } })
+          }
           rows={10}
-          value={values.body}
+          value={post.body ?? ""}
         />
       </Field>
     </EditorShell>
@@ -263,15 +169,7 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
   const { author: authorRef } = useRequest({ author: { id, view: AuthorEditView } });
   const author = useLiveView(AuthorEditView, authorRef);
 
-  const [initial] = useState(() => ({ bio: author.bio ?? "", name: author.name ?? "" }));
-
-  const { error, isSaving, update, values } = useAutoSave(initial, (changed) =>
-    fate.mutations.author.update({
-      input: { _id: id, set: changed },
-      optimistic: { _id: id, ...changed },
-    }),
-  );
-
+  const [updateState, update, isSaving] = useActionState(fate.actions.author.update, null);
   const [, deleteAuthor] = useActionState(fate.actions.author.delete, null);
 
   const remove = () => {
@@ -285,23 +183,27 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
 
   return (
     <EditorShell
-      error={error}
+      error={updateState?.error}
       meta={`${author._id} · updated ${formatDateTime(author._updatedAt)}`}
       onDelete={remove}
       saving={isSaving}
       title={author.name || "Unnamed"}
     >
       <Field title="Name">
-        <TextInput
-          onChange={(event) => update({ name: event.currentTarget.value })}
-          value={values.name}
+        <FateTextInput
+          action={(name) =>
+            update({ input: { _id: id, set: { name } }, optimistic: { _id: id, name } })
+          }
+          value={author.name ?? ""}
         />
       </Field>
       <Field title="Bio">
-        <TextArea
-          onChange={(event) => update({ bio: event.currentTarget.value })}
+        <FateTextArea
+          action={(bio) =>
+            update({ input: { _id: id, set: { bio } }, optimistic: { _id: id, bio } })
+          }
           rows={6}
-          value={values.bio}
+          value={author.bio ?? ""}
         />
       </Field>
     </EditorShell>
