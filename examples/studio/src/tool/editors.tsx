@@ -1,6 +1,7 @@
+import { createBatchedUpdate } from "@sanity-labs/fate";
 import { TrashIcon } from "@sanity/icons/Trash";
 import { Badge, Box, Button, Card, Flex, Select, Stack, Text, TextInput } from "@sanity/ui";
-import { startTransition, useActionState, type ReactNode } from "react";
+import { startTransition, useActionState, useMemo, type ReactNode } from "react";
 import {
   useFateClient,
   useListView,
@@ -9,6 +10,7 @@ import {
   useView,
   type ViewRef,
 } from "react-fate";
+import type { PostAttributes } from "../fate/mapping.ts";
 import { FateTextArea, FateTextInput } from "./inputs.tsx";
 import {
   AuthorEditView,
@@ -16,6 +18,10 @@ import {
   AuthorPickerView,
   PostEditView,
 } from "./views.ts";
+
+/** Fields the text inputs batch into shared `set` patches. */
+type PostTextAttributes = Pick<PostAttributes, "body" | "slug" | "title">;
+type AuthorTextAttributes = { bio?: string; name?: string };
 
 function Field({ children, title }: { children: ReactNode; title: string }) {
   return (
@@ -79,18 +85,28 @@ function EditorShell({
 
 /**
  * Studio-style auto-save on modern React primitives: the fields render the
- * live cache value (`useLiveView`), each keystroke dispatches one serialized
- * `fate.actions.post.update` with a fate `optimistic` payload (list rows and
- * other views track the keyboard), and `<FateTextInput>` overlays the typed
- * text through `useOptimistic` while the action queue drains. No Save button,
- * no local draft state.
+ * live cache value (`useLiveView`) and `<FateTextInput>` overlays the typed
+ * text through `useOptimistic` while the action queue drains. Each keystroke
+ * pushes its field patch into a shared batch (newest value per field wins —
+ * the `@sanity/mutate` squashing idea) and dispatches one serialized `flush`
+ * action; keystrokes that arrive while a commit is in flight merge into the
+ * next one, so sustained typing costs one round-trip per round-trip-time
+ * instead of one per keystroke. No Save button, no local draft state.
  */
 export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => void }) {
   const fate = useFateClient();
   const { post: postRef } = useRequest({ post: { id, view: PostEditView } });
   const post = useLiveView(PostEditView, postRef);
 
-  const [updateState, update, isSaving] = useActionState(fate.actions.post.update, null);
+  const batch = useMemo(
+    () =>
+      createBatchedUpdate<PostTextAttributes>((set) =>
+        fate.mutations.post.update({ input: { _id: id, set }, optimistic: { _id: id, ...set } }),
+      ),
+    [fate, id],
+  );
+  const [flushState, flush, isSaving] = useActionState(() => batch.flush(), null);
+  const [, updateAuthor] = useActionState(fate.actions.post.update, null);
   const [, deletePost] = useActionState(fate.actions.post.delete, null);
 
   const remove = () => {
@@ -107,7 +123,7 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
 
   return (
     <EditorShell
-      error={updateState?.error}
+      error={flushState?.error}
       meta={`${post._id} · updated ${formatDateTime(post._updatedAt)}`}
       onDelete={remove}
       saving={isSaving}
@@ -115,20 +131,19 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
     >
       <Field title="Title">
         <FateTextInput
-          action={(title) =>
-            update({ input: { _id: id, set: { title } }, optimistic: { _id: id, title } })
-          }
+          action={(title) => {
+            batch.push({ title });
+            return flush();
+          }}
           value={post.title ?? ""}
         />
       </Field>
       <Field title="Slug">
         <FateTextInput
-          action={(current) =>
-            update({
-              input: { _id: id, set: { slug: { _type: "slug", current } } },
-              optimistic: { _id: id, slug: { current } },
-            })
-          }
+          action={(current) => {
+            batch.push({ slug: { _type: "slug", current } });
+            return flush();
+          }}
           value={post.slug?.current ?? ""}
         />
       </Field>
@@ -136,7 +151,7 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
         <AuthorPicker
           onChange={(authorId) =>
             startTransition(() => {
-              void update({
+              void updateAuthor({
                 input: {
                   _id: id,
                   set: { author: authorId ? { _ref: authorId, _type: "reference" } : null },
@@ -153,9 +168,10 @@ export function PostEditor({ id, onDeleted }: { id: string; onDeleted: () => voi
       </Field>
       <Field title="Body">
         <FateTextArea
-          action={(body) =>
-            update({ input: { _id: id, set: { body } }, optimistic: { _id: id, body } })
-          }
+          action={(body) => {
+            batch.push({ body });
+            return flush();
+          }}
           rows={10}
           value={post.body ?? ""}
         />
@@ -169,7 +185,14 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
   const { author: authorRef } = useRequest({ author: { id, view: AuthorEditView } });
   const author = useLiveView(AuthorEditView, authorRef);
 
-  const [updateState, update, isSaving] = useActionState(fate.actions.author.update, null);
+  const batch = useMemo(
+    () =>
+      createBatchedUpdate<AuthorTextAttributes>((set) =>
+        fate.mutations.author.update({ input: { _id: id, set }, optimistic: { _id: id, ...set } }),
+      ),
+    [fate, id],
+  );
+  const [flushState, flush, isSaving] = useActionState(() => batch.flush(), null);
   const [, deleteAuthor] = useActionState(fate.actions.author.delete, null);
 
   const remove = () => {
@@ -183,7 +206,7 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
 
   return (
     <EditorShell
-      error={updateState?.error}
+      error={flushState?.error}
       meta={`${author._id} · updated ${formatDateTime(author._updatedAt)}`}
       onDelete={remove}
       saving={isSaving}
@@ -191,17 +214,19 @@ export function AuthorEditor({ id, onDeleted }: { id: string; onDeleted: () => v
     >
       <Field title="Name">
         <FateTextInput
-          action={(name) =>
-            update({ input: { _id: id, set: { name } }, optimistic: { _id: id, name } })
-          }
+          action={(name) => {
+            batch.push({ name });
+            return flush();
+          }}
           value={author.name ?? ""}
         />
       </Field>
       <Field title="Bio">
         <FateTextArea
-          action={(bio) =>
-            update({ input: { _id: id, set: { bio } }, optimistic: { _id: id, bio } })
-          }
+          action={(bio) => {
+            batch.push({ bio });
+            return flush();
+          }}
           rows={6}
           value={author.bio ?? ""}
         />

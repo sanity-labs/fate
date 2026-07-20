@@ -12,6 +12,8 @@
  */
 
 export { createSanityTransport } from "./transport.ts";
+export { createBatchedUpdate } from "./batch.ts";
+export type { BatchedUpdate } from "./batch.ts";
 export { toFateTypes } from "./types.ts";
 export type {
   SanityCreateInput,
